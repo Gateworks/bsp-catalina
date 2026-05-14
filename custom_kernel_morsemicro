@@ -1,0 +1,217 @@
+#!/bin/bash -e
+
+DIR=$PWD/build/mm610x
+OUTDIR=$DIR/out
+KERNEL_SRC=$1
+DESTDIR=$2
+
+echo "Building MorseMicro kernel driver and userspace..."
+echo "KERNEL_SRC=$KERNEL_SRC"
+echo "DEST_DIR=$DESTDIR"
+echo "ARCH=$ARCH"
+echo "CROSS_COMPILE=$CROSS_COMPILE"
+
+MORSE_VER=1.16.4
+LIBNL_VER=libnl3_11_0
+OPENSSL_VER=openssl-3.5.0
+LIBUSB_VER=v1.0.28
+COUNTRY=US
+mkdir -p $DESTDIR/usr/sbin
+mkdir -p $DESTDIR/etc/modprobe.d
+mkdir -p $DIR
+cd $DIR
+
+# get repos of what we will build
+[ -d morse_driver ] || git clone --recurse-submodules https://github.com/Gateworks/morse_driver.git -b 1.16.4-gateworks
+[ -d morse-firmware ] || git clone https://github.com/MorseMicro/morse-firmware.git -b 1.16
+[ -d libnl ] || git clone https://github.com/thom311/libnl.git -b $LIBNL_VER
+[ -d openssl ] || git clone https://github.com/openssl/openssl.git -b $OPENSSL_VER
+[ -d hostap ] || git clone https://github.com/MorseMicro/hostap.git -b $MORSE_VER
+[ -d morse_cli ] || git clone https://github.com/MorseMicro/morse_cli.git -b $MORSE_VER
+[ -d libusb ] || git clone https://github.com/libusb/libusb.git -b $LIBUSB_VER
+
+echo "Building morse_driver..."
+ARGS="KERNEL_SRC=$KERNEL_SRC \
+        CONFIG_MORSE_SDIO=y \
+	CONFIG_MORSE_USB=y \
+        CONFIG_MORSE_USER_ACCESS=y \
+        CONFIG_MORSE_VENDOR_COMMAND=y \
+        CONFIG_MORSE_SDIO_ALIGNMENT=4 \
+        CONFIG_MORSE_POWERSAVE_MODE=0 \
+        CONFIG_MORSE_COUNTRY=$COUNTRY \
+        CONFIG_MORSE_RC=y \
+        CONFIG_MORSE_MONITOR=y \
+        CONFIG_MORSE_DEBUGFS=y \
+        CONFIG_WLAN_VENDOR_MORSE=m"
+make -C morse_driver $ARGS
+make -C morse_driver $ARGS INSTALL_MOD_PATH=$2 modules_install
+
+# firmware:
+#  - mm610x firmware
+#  - board configuration file (BCF) that provides driver with calibration constants and chip gpio config
+echo "Copying firmware..."
+mkdir -p $2/lib/firmware/morse
+# GW16159 sdmah/sdio/mm6108
+cp morse-firmware/firmware/mm6108.bin $2/lib/firmware/morse
+wget http://dev.gateworks.com/firmware/gw16159/$MORSE_VER/LICENSE -O $2/lib/firmware/morse/LICENSE
+wget "http://dev.gateworks.com/firmware/gw16159/$MORSE_VER/bcf_default.bin" -O $2/lib/firmware/morse/bcf_default.bin
+# GW16167 mm8108/usb
+cp morse-firmware/firmware/mm8108b2-rl.bin $2/lib/firmware/morse
+cp -P morse-firmware/bcf/morsemicro/* $2/lib/firmware/morse
+
+[ -d $OUTDIR/include/libnl3 ] || {
+	echo "Building libnl..."
+        cd libnl
+        ./autogen.sh
+        ./configure --host=$ARCH CC=${CROSS_COMPILE}gcc --prefix=$OUTDIR --disable-shared
+        make clean
+	make -j$(nproc)
+        make install
+        cd ..
+}
+
+[ -d $OUTDIR/include/openssl ] || {
+	echo "Building openssl..."
+        cd openssl
+        ./Configure linux-generic32 no-shared no-dso no-async -DL_ENDIAN --prefix=$OUTDIR --openssldir=$OUTDIR
+        # needed no-async to build latest openssl against uclib
+	make -j$(nproc) \
+                CC=${CROSS_COMPILE}gcc \
+                RANLIB=${CROSS_COMPILE}ranlib \
+                LD=${CROSS_COMPILE}ld \
+                MAKEDEPPROG=${CROSS_COMPILE}gcc \
+                PROCESSOR=ARM
+        #make install # installs man pages too
+        make install_sw
+        cd ..
+}
+
+# libusb
+[ -d $OUTDIR/include/libusb ] || {
+	echo "Building libusb..."
+	cd libusb
+        ./autogen.sh --disable-udev
+        ./configure --host=$ARCH CC=${CROSS_COMPILE}gcc --prefix=$OUTDIR --disable-shared --enable-examples-build --disable-log --disable-udev
+	make -j$(nproc) \
+		CFLAGS="-Wunused-parameter" \
+                CC=${CROSS_COMPILE}gcc \
+                RANLIB=${CROSS_COMPILE}ranlib \
+                LD=${CROSS_COMPILE}ld \
+                MAKEDEPPROG=${CROSS_COMPILE}gcc \
+                PROCESSOR=ARM
+	make install
+	cd ..
+}
+
+# wpa_supplicant
+[ -r hostap/wpa_supplicant/wpa_supplicant_s1g ] || {
+	echo "Building wpa_supplicant_s1g..."
+	cp hostap/wpa_supplicant/defconfig hostap/wpa_supplicant/.config
+	disables="CONFIG_BGSCAN_SIMPLE"
+	enables="CONFIG_DRIVER_NL80211_QCA \
+		CONFIG_WPS_NFC CONFIG_SAE_PK \
+		CONFIG_EAP_MD5 \
+		CONFIG_EAP_MSCHAPV2 \
+		CONFIG_EAP_TLS \
+		CONFIG_EAP_TLSV1_3 \
+		CONFIG_EAP_PEAP \
+		CONFIG_EAP_TTLS \
+		CONFIG_EAP_GTC \
+		CONFIG_EAP_PWD \
+		CONFIG_WPS_ER \
+		CONFIG_WPS_REG_DISABLE_OPEN \
+		CONFIG_WPS_NFC \
+		CONFIG_SAE_PK \
+		CONFIG_DEBUG_SYSLOG_FACILITY \
+		CONFIG_MESH \
+		CONFIG_BGSCAN_SIMPLE \
+		"
+	for opt in $enables; do
+		sed -i -e "s/^#$opt=y/$opt=y/" hostap/wpa_supplicant/.config
+	done
+	for opt in $disables; do
+		sed -i -e "s/^$opt=y/#$opt=y/" hostap/wpa_supplicant/.config
+	done
+	make -C hostap/wpa_supplicant/ clean
+	PKG_CONFIG_PATH="$OUTDIR/lib/pkgconfig" \
+	CFLAGS="-D_GNU_SOURCE -I $OUTDIR/include/libnl3 -I $OUTDIR/include -Wno-deprecated-declarations" \
+	LDFLAGS="-L $OUTDIR/lib/ --static" \
+	DESTDIR="$OUTDIR/sbin" \
+	BINDIR=/usr/sbin \
+	LIBS="-lnl-3 -lm -lpthread -lcrypto -lssl" \
+	CC=${CROSS_COMPILE}gcc \
+		make -j$(nproc) -C hostap/wpa_supplicant/
+}
+cp hostap/wpa_supplicant/{wpa_supplicant_s1g,wpa_cli_s1g,wpa_passphrase_s1g} $DESTDIR/usr/sbin/
+
+# hostapd
+[ -r hostap/hostapd/hostapd_s1g ] || {
+	echo "Building hostapd_s1g..."
+	cp hostap/hostapd/defconfig hostap/hostapd/.config
+	disables=""
+	enables="CONFIG_DRIVER_NL80211_QCA \
+		CONFIG_EAP \
+		CONFIG_EAP_MD5 \
+		CONFIG_EAP_EKE \
+		CONFIG_EAP_MSCHAPV2 \
+		CONFIG_EAP_PEAP \
+		CONFIG_EAP_TLS \
+		CONFIG_EAP_TTLS \
+		CONFIG_EAP_GTC \
+		CONFIG_EAP_SIM \
+		CONFIG_EAP_AKA \
+		CONFIG_EAP_AKA_PRIME \
+		CONFIG_EAP_PAX \
+		CONFIG_EAP_PSK \
+		CONFIG_EAP_PWD \
+		CONFIG_EAP_SAKE \
+		CONFIG_EAP_GPSK \
+		CONFIG_EAP_GPSK_SHA256 \
+		CONFIG_EAP_FAST \
+		CONFIG_EAP_TEAP \
+		CONFIG_WPS \
+		CONFIG_WPS_UPNP \
+		CONFIG_WPS_NFC \
+		CONFIG_EAP_IKEV2 \
+		CONFIG_EAP_TNC \
+		CONFIG_RADIUS_SERVER \
+		CONFIG_SAE \
+		CONFIG_SAE_PK \
+		CONFIG_TLSV11 \
+		CONFIG_TLSV12 \
+		"
+	for opt in $enables; do
+		sed -i -e "s/^#$opt=y/$opt=y/" hostap/hostapd/.config
+	done
+	for opt in $disables; do
+		sed -i -e "s/^$opt=y/#$opt=y/" hostap/hostapd/.config
+	done
+	make -C hostap/hostapd/ clean
+	PKG_CONFIG_PATH="$OUTDIR/lib/pkgconfig" \
+	CFLAGS="-D_GNU_SOURCE -I $OUTDIR/include/libnl3 -I $OUTDIR/include -Wno-deprecated-declarations" \
+	LDFLAGS="-L $OUTDIR/lib/ --static" \
+	DESTDIR="$OUTDIR/sbin" \
+	BINDIR=/usr/sbin \
+	LIBS="-lnl-3 -lm -lpthread -lcrypto -lssl" \
+	CC=${CROSS_COMPILE}gcc \
+		make -j$(nproc) -C hostap/hostapd/
+}
+cp hostap/hostapd/{hostapd_s1g,hostapd_cli_s1g} $DESTDIR/usr/sbin/
+
+# morse_cli
+[ -r morse_cli/morse_cli.bin ] || {
+	echo "Building morse_cli..."
+	make -C morse_cli clean
+	PKG_CONFIG_PATH="$OUTDIR/lib/pkgconfig" \
+	CFLAGS="-I $OUTDIR/include/libnl3 -I $OUTDIR/include/libusb-1.0 -I $OUTDIR/include" \
+	LDFLAGS="-L $OUTDIR/lib/ --static" \
+	CC=${CROSS_COMPILE}gcc \
+	make \
+		CONFIG_MORSE_TRANS_NL80211=1 \
+		CONFIG_MORSE_STATIC=1 \
+		-j$(nproc) -C morse_cli
+}
+cp morse_cli/morse_cli $DESTDIR/usr/sbin/
+
+# module parameters
+echo "options morse country=$COUNTRY enable_ext_xtal_init=1" > $DESTDIR/etc/modprobe.d/morse.conf

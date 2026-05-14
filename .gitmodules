@@ -1,0 +1,27 @@
+[submodule "buildroot"]
+	path = buildroot
+	url = https://github.com/buildroot/buildroot.git
+	branch = 2026.02
+[submodule "imx-atf"]
+	path = imx-atf
+	url = https://github.com/nxp-imx/imx-atf
+	branch = lf-6.18.2-1.0.0
+[submodule "cryptodev-linux"]
+	path = cryptodev-linux
+	url = https://github.com/cryptodev-linux/cryptodev-linux.git
+[submodule "imx-oei"]
+	path = imx-oei
+	url = https://github.com/Gateworks/oei-catalina.git
+	branch = lf-6.18.2-1.0.0-catalina
+[submodule "imx-sm"]
+	path = imx-sm
+	url = https://github.com/Gateworks/sm-catalina.git
+	branch = lf-6.18.2-1.0.0-catalina
+[submodule "uboot"]
+	path = uboot
+	url = https://github.com/Gateworks/uboot-catalina.git
+	branch = v2026.04-catalina
+[submodule "linux"]
+	path = linux
+	url = https://github.com/Gateworks/linux-catalina.git
+	branch = v6.18.20-catalina

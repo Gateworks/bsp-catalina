@@ -1,0 +1,4 @@
+Package: *
+pin: release o=LP-PPA-gateworks-software-packages
+Pin-Priority: 1010
+

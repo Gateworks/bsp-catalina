@@ -1,0 +1,4 @@
+export PATH=$PWD/build/aarch64-buildroot-linux-gnu_sdk-buildroot/bin:$PWD/build/aarch64-buildroot-linux-gnu_sdk-buildroot/sbin:$PATH
+export ARCH=arm64
+export CROSS_COMPILE=aarch64-linux-
+export LOADADDR=0x90400000

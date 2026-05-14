@@ -1,0 +1,140 @@
+#!/bin/bash
+#
+# Ubuntu rootfs 1st stage deboostrap script
+#  - create filesystem on virtual disk used by QEMU
+#  - mount it
+#  - install ubuntu base files
+#  - copy files from host overlay
+#  - mount filesystems and chroot to second stage script
+#  - umount filesystems and clean up
+#
+#  This will be executed on a QEMU host
+
+set -e # Exit immediately if a command exits with a non-zero status
+set -x
+
+echo "$0: $1"
+if [ "$1" != "start" ]; then
+	exit 0
+fi
+
+# shut down the VM
+terminate_vm() {
+	echo 1 > /proc/sys/kernel/sysrq
+	echo o > /proc/sysrq-trigger
+}
+
+error() {
+	echo "Error occurred on line $1" >&2
+	echo "GUEST_BUILD_FAILURE"
+	terminate_vm
+}
+trap 'error $LINENO' ERR
+
+# source metadata env
+mkdir -p /tmp/metadata
+mount -t 9p -o trans=virtio,version=9p2000.L metadata /tmp/metadata
+if [ -f /tmp/metadata/metadata.sh ]; then
+	echo "Applying metadata..."
+	cat /tmp/metadata/metadata.sh
+	source /tmp/metadata/metadata.sh
+fi
+umount /tmp/metadata
+[ -z "$UBUNTU_REL" ] && { echo "Error: missing UBUNTU_REL"; error; }
+
+# setup networking and verify we can reach the Internet
+udhcpc -i eth0
+ping -c 3 8.8.8.8
+[ $? -ne 0 ] && { error "can't access Internet for package downloads"; }
+
+# create EXT4 filesystem
+# (without certain features that keep U-Boot ext4* from working for convenience)
+mkfs.ext4 -F -L "rootfs" \
+	-O ^metadata_csum,^orphan_file,^64bit,^metadata_csum_seed \
+	-b 4096 /dev/vda
+
+get_ubuntu_url() {
+	local CODENAME=$1
+	local ARCH=$2
+	BASE_URL="http://cdimage.ubuntu.com/ubuntu-base/releases/${CODENAME}/release/"
+
+	# -sL: Silent, follow redirects
+	# -f:  Fail if 404
+	local FILENAME=$(curl -sL "$BASE_URL" | sed -n "s/.*\(ubuntu-base-[0-9.]*-base-${ARCH}\.tar\.gz\).*/\1/p" | head -n 1)
+
+	if [ -z "$FILENAME" ]; then
+		echo "Error: Could not find image for $CODENAME ($ARCH)" >&2
+		return 1
+	fi
+
+	echo "${BASE_URL}${FILENAME}"
+}
+
+UBUNTU_BASE=$(get_ubuntu_url ${UBUNTU_REL} ${ARCH})
+
+# mount the virtual disk
+mount /dev/vda /mnt
+
+# fetch and extrace the Ubuntu base archive
+( cd /mnt/; \
+	wget -c -P /tmp/ $UBUNTU_BASE; \
+	ls -l /tmp/$(basename $UBUNTU_BASE); \
+	tar -xf /tmp/$(basename $UBUNTU_BASE) -C /mnt; \
+)
+
+# mount the virtual filesystems we need in the chroot
+mount -o bind /proc /mnt/proc/
+mount -o bind /sys/ /mnt/sys/
+mount -o bind /dev/ /mnt/dev/
+mount -o bind /dev/pts /mnt/dev/pts
+mount -t tmpfs -o size=1G tmpfs /mnt/var/lib/apt/
+mount -t tmpfs -o size=1G tmpfs /mnt/var/cache/apt/
+
+# env for 2nd stage
+echo "nameserver 8.8.8.8" > /mnt/etc/resolv.conf
+echo "localhost" > /mnt/etc/hostname
+echo "127.0.0.1 localhost" > /mnt/etc/hosts
+export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true LC_ALL=C LANGUAGE=C LANG=C
+
+# copy files from host ubuntu/overlay dir to filesystem
+mkdir -p /tmp/host_share
+mount -t 9p -o trans=virtio,version=9p2000.L host_overlay /tmp/host_share
+find /tmp/host_share
+if [ -d /tmp/host_share ]; then
+	echo "Applying host overlay contents..."
+	cp -rv /tmp/host_share/. /mnt/
+fi
+umount /tmp/host_share
+
+# execute 2nd stage in chroot
+cp /second_stage /mnt/second_stage
+chmod 755 /mnt/second_stage
+echo "Starting Second Stage..."
+chroot /mnt /second_stage
+rm /mnt/second_stage
+
+# storage/package info
+chroot /mnt df -h /mnt
+# use Ubuntu guest dpkg via chroot to generate package manifest
+chroot /mnt /bin/bash -c "dpkg -l | awk '/^ii/ {print \$2 \"\t\" \$3}' | sed s/:arm64// > /package.manifest"
+
+# cleanup
+chroot /mnt apt clean
+chroot /mnt apt autoclean
+rm -rf /mnt/var/lib/apt/lists/*
+# Log and Temp files
+find /mnt/var/log -type f -exec truncate -s 0 {} \;
+rm -rf /mnt/tmp/* /mnt/var/tmp/*
+
+umount -l /mnt/var/cache/apt || true
+umount -l /mnt/var/lib/apt/ || true
+umount -l /mnt/dev/pts || true
+umount -l /mnt/dev || true
+umount -l /mnt/sys || true
+umount -l /mnt/proc || true
+sync
+umount /mnt || umount -l /mnt
+
+echo "Build complete. Powering off"
+echo "GUEST_BUILD_SUCCESS"
+terminate_vm

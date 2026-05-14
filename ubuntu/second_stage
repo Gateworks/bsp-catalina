@@ -1,0 +1,122 @@
+#!/bin/bash
+#
+# Ubuntu rootfs deboostrap second stage script
+#  - runs under chroot; issue commands like you would on a typical Ubuntu OS
+#
+set -e
+set -x
+
+# Ubuntu based rootfs generation - second stage
+ROOT_PASS=root
+
+PACKAGES=" \
+	systemd-sysv \
+	apt apt-utils \
+	locales \
+	less \
+	wget \
+	procps \
+	ifupdown \
+	net-tools \
+	isc-dhcp-client \
+	ntpdate \
+	lm-sensors \
+	i2c-tools \
+	psmisc \
+	less \
+	sudo \
+	htop \
+	iproute2 \
+	iputils-ping \
+	kmod \
+	iptables \
+	rng-tools-debian \
+	iperf3 \
+	stress-ng \
+	ethtool \
+	evtest \
+	can-utils \
+	i2c-tools \
+	usbutils \
+	pciutils \
+	u-boot-tools \
+	screen \
+	picocom \
+	vim \
+	gpiod \
+	bridge-utils \
+	util-linux-extra \
+	watchdog \
+	mmc-utils \
+	fdisk \
+	systemd-timesyncd \
+	libubootenv-tool \
+
+"
+
+# additional packages
+PACKAGES+=" \
+	xz-utils \
+	xxd \
+	nano \
+	bzip2 \
+	openssh-server \
+	wpasupplicant iw hostapd \
+	modemmanager libqmi-utils libmbim-utils policykit-1 \
+
+"
+
+echo "Ubuntu Rootfs generation: second_stage"
+echo "UBUNTU_REL=${UBUNTU_REL}"
+echo "BSP_REVISION=${BSP_REVISION}"
+
+# Ensure basic system groups exist
+groupadd -g 101 messagebus 2>/dev/null || true
+useradd -u 101 -g messagebus -d /var/run/dbus -s /bin/false messagebus 2>/dev/null || true
+
+# install packages
+apt update
+apt install --no-install-recommends -y ${PACKAGES}
+
+# PPA's
+apt install -y software-properties-common # add-apt-repository
+# Gateworks packages
+add-apt-repository -y ppa:gateworks-software/packages
+apt install -y gsc-update hostapd-conf
+
+# Prune down linux-firmware bloat that will never be used here
+apt install --no-install-recommends -y linux-firmware
+rm -rf \
+	/lib/firmware/marvell/prestera \
+	/lib/firmware/netronome \
+	/lib/firmware/mellanox \
+	/lib/firmware/amdgpu \
+	/lib/firmware/nvidia \
+	/lib/firmware/i915
+
+echo "customizing image..."
+
+# set hostname
+echo "${UBUNTU}-catalina" > /etc/hostname
+
+# set root password
+echo "Setting root password:${ROOT_PASS}"
+echo "root:${ROOT_PASS}" | chpasswd
+
+# Auto-resize partition and filesystem one-shot script on first boot
+apt install -y e2fsprogs parted
+# instead of using 'systemctl enable' generate symlinks manually
+# as otherwise the QEMU + chroot triggers a reload/start of the service
+ln -sf /etc/init.d/growpart_once /etc/rc2.d/S01growpart_once
+
+# configure isc-dhcp-client for 30 sec timeout
+# (so you don't have to wait the default 5 mins on no network)
+[ -r /etc/dhcp/dhclient.conf ] && {
+	sed -i 's/^timeout.*/timeout 30;/' /etc/dhcp/dhclient.conf
+}
+
+# Add BSP version info to /etc/issue
+[ -n "${BSP_REVISION}" ] && echo "${BSP_REVISION}" >> /etc/issue
+
+echo "$0: complete"
+exit 0

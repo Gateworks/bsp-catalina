@@ -1,0 +1,5 @@
+# configure filesystems that are auto or manually mounted after kernel init
+# note that the kernel will mount rootfs depending on various cmdline args
+# such as root= rootwait and rw
+/dev/root            /                    ext4       errors=remount-ro  0  1
+tmpfs   /tmp    tmpfs   rw,nodev,nosuid 0       0
