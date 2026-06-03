@@ -199,7 +199,7 @@ linux-catalina.tar.xz: $(ARM64_TOOLCHAIN_STAMP) linux/arch/arm64/boot/Image ubun
 	rm cryptodev-linux/cryptodev.mod
 	@echo -e "$(GREEN)Installing kernel headers for on-target kernel development...$(RESET)"
 	# install kernel headers needed for building external modules (aka linux-devel)
-	./configure_kernel_headers.sh $(PWD)/linux $(BUILD_DIR)/linux
+	CROSS_COMPILE=$(ARM64_TOOLCHAIN) ./configure_kernel_headers.sh $(PWD)/linux $(BUILD_DIR)/linux
 	@echo -e "$(GREEN)Executing kernel customization scripts...$(RESET)"
 	# execute any user kernel customization scripts (passing them kernel biuld dir and install dir) before tarball
 	@for file in ./custom_kernel*; do \
