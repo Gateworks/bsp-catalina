@@ -107,11 +107,18 @@ $(DDR_FIRMWARE_STAMP): $(DL_DIR)/$(DDR_FIRMWARE).bin
 	touch $@
 
 # DDR OEI (first point of execution on M33 after BOOT_ROM; configures DRAM)
-uboot/oei-m33-ddr.bin: $(ARM32_GCC)
-	@echo -e "$(GREEN)Building ddr-oei...$(RESET)"
-	rm -rf $(BUILD_DIR)/imx-oei/ddr
-	TOOLS=$(BUILD_DIR) $(MAKE) -C imx-oei BUILD=$(BUILD_DIR)/imx-oei/ddr board=mx95catalina oei=ddr DEBUG=1 r=B0 DDR_CONFIG=lpddr5_timing_32gb_2die all
-	cp $(BUILD_DIR)/imx-oei/ddr/mx95catalina/ddr/oei-m33-ddr.bin uboot
+# list of configs
+DDR_CONFIG_LIST ?= 4GB_1Gbx16_1R 8GB_1Gbx16_2R 16GB_2Gbx8_2R
+# Template
+define GENERATE_DDR_RULE
+uboot/oei-m33-ddr-$(1).bin: $$(ARM32_GCC)
+	@echo -e "$$(GREEN)Building ddr-oei for $(1)...$$(RESET)"
+	rm -rf $$(BUILD_DIR)/imx-oei/ddr-$(1)
+	TOOLS=$$(BUILD_DIR) $$(MAKE) -C imx-oei BUILD=$$(BUILD_DIR)/imx-oei/ddr-$(1) board=mx95catalina oei=ddr DEBUG=1 r=B0 DDR_CONFIG=lpddr5_timing_$(1) all
+	cp $$(BUILD_DIR)/imx-oei/ddr-$(1)/mx95catalina/ddr/oei-m33-ddr.bin uboot/oei-m33-ddr-$(1).bin
+endef
+# Expand Template for every DDR configuration
+$(foreach config,$(DDR_CONFIG_LIST),$(eval $(call GENERATE_DDR_RULE,$(config))))
 
 # TCM OEI (second point of execution on M33; configures tightly coupled mem)
 uboot/oei-m33-tcm.bin: $(ARM32_GCC)
@@ -144,17 +151,32 @@ uboot/bl31.bin: $(ARM64_TOOLCHAIN_STAMP)
 
 # U-Boot
 UBOOT_DEFCONFIG ?= imx95_catalina_defconfig
-boot-firmware: uboot/flash.bin
-uboot/flash.bin: $(ARM64_TOOLCHAIN_STAMP) uboot/mx95b0-ahab-container.img $(DDR_FIRMWARE_STAMP) uboot/oei-m33-ddr.bin uboot/oei-m33-tcm.bin uboot/m33_image.bin uboot/bl31.bin
-	@echo -e "$(GREEN)Building uboot...$(RESET)"
-	$(MAKE) -C uboot $(UBOOT_DEFCONFIG)
-	ARCH=arm64 CROSS_COMPILE=$(ARM64_TOOLCHAIN) $(MAKE) -C uboot PYTHON=python3
-	cp uboot/flash.bin flash.bin
+# Template for U-Boot image per DDR configuration
+define GENERATE_UBOOT_RULE
+$(BUILD_DIR)/flash-$(1).bin: $$(ARM64_TOOLCHAIN_STAMP) uboot/mx95b0-ahab-container.img $$(DDR_FIRMWARE_STAMP) uboot/oei-m33-ddr-$(1).bin uboot/oei-m33-tcm.bin uboot/m33_image.bin uboot/bl31.bin
+	@echo -e "$$(GREEN)Preparing and building uboot for $(1)...$$(RESET)"
+	@# Copy the specific DDR config binary to the generic name expected by U-Boot
+	cp uboot/oei-m33-ddr-$(1).bin uboot/oei-m33-ddr.bin
+	$$(MAKE) -C uboot $$(UBOOT_DEFCONFIG)
+	ARCH=arm64 CROSS_COMPILE=$$(ARM64_TOOLCHAIN) $$(MAKE) -C uboot PYTHON=python3
+	cp uboot/flash.bin $(BUILD_DIR)/flash-$(1).bin
+# uboot specific target targets cannot run simultaneously
+.NOTPARALLEL: $(BUILD_DIR)/flash-$(1).bin
+endef
+# Expand Template for every DDR configuration
+$(foreach config,$(DDR_CONFIG_LIST),$(eval $(call GENERATE_UBOOT_RULE,$(config))))
+# U-Boot menuconfig
 uboot-menuconfig:
 	$(MAKE) -C uboot $(UBOOT_DEFCONFIG)
 	ARCH=arm64 $(MAKE) -C uboot menuconfig
 	ARCH=arm64 $(MAKE) -C uboot savedefconfig
 	cp uboot/defconfig uboot/configs/$(UBOOT_DEFCONFIG)
+
+# Combined boot firmware FIT image
+boot-firmware: firmware-catalina.bin
+firmware-catalina.bin: $(foreach config,$(DDR_CONFIG_LIST),$(BUILD_DIR)/flash-$(config).bin) boot/boot-firmware.its boot/update-firmware.scr
+	cp boot/boot-firmware.its boot/update-firmware.scr $(BUILD_DIR)
+	mkimage -D "-I dts -O dtb -i $(BUILD_DIR)" -f "boot-firmware.its" firmware-catalina.bin
 
 # Linux
 #
@@ -382,12 +404,13 @@ clean-toolchain:
 	rm -rf $(BUILD_DIR)/br-toolchain
 
 clean-boot:
-	rm -rf imx-oei/build $(BUILD_DIR)/imx-oei uboot/oei-m33-tcm.bin uboot/oei-m33-ddr.bin
-	rm -rf imx-sm/build $(BUILD_DIR)/imx-oei uboot/m33_image.bin
+	rm -rf imx-oei/build $(BUILD_DIR)/imx-oei uboot/oei-m33-*.bin
+	rm -rf imx-sm/build $(BUILD_DIR)/imx-sm uboot/m33_image.bin
 	rm -rf imx-atf/build $(BUILD_DIR)/imx-atf uboot/bl31.bin
 	ARCH=arm64 $(MAKE) -C uboot clean
 	rm -rf uboot/*.img uboot/*.bin uboot/.ddr_firmware_ready
-	rm -f flash.bin
+	rm -rf $(BUILD_DIR)/flash-*
+	rm -f flash-*.bin firmware-catalina.bin
 
 clean-kernel:
 	ARCH=arm64 $(MAKE) -C linux clean

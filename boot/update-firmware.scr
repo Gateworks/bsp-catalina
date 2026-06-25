@@ -1,0 +1,58 @@
+#
+# Process FIT image containing multiple flash.bin boot firmware images
+# each with a different DRAM configuration. Select the proper image
+# matching the current board's DRAM configuration and flash it to
+# emmc boot0
+#
+# Requires:
+#  fit_addr - address where FIT image is loaded to
+#  dram_cfg - configuration name for DRAM (auto-set at boot
+#             based on board EEPROM)
+echo ""
+echo "Catalina Boot Firmware Update"
+
+if test -z "${fit_addr}"; then
+    echo "ERROR: fit_addr environment variable not set. Aborting."
+    exit
+fi
+
+if test -z "${ramdisk_addr_r}"; then
+    echo "ERROR: ramdisk_addr_r environment variable not set. Aborting."
+    exit
+fi
+
+if iminfo ${fit_addr}; then
+    echo "FIT image header verified"
+else
+    echo "Invalid FIT image header at ${fit_addr}"
+    exit
+fi
+
+# Route hardware to the corresponding image node inside the FIT image
+if test "${dram_cfg}" = "4GB_1Gbx16_1R"; then
+    echo "Hardware Match: 4GB (1Gbx16 1R)"
+    imxtract $fit_addr flash-4GB-1Gbx16-1R ${ramdisk_addr_r}
+elif test "${dram_cfg}" = "8GB_1Gbx16_2R"; then
+    echo "Hardware Match: 8GB (1Gbx16 2R)"
+    imxtract $fit_addr flash-8GB-1Gbx16-2R ${ramdisk_addr_r}
+elif test "${dram_cfg}" = "16GB_2Gbx8_2R"; then
+    echo "Hardware Match: 16GB (2Gbx8 2R)"
+    imxtract $fit_addr flash-16GB-2Gbx8-2R ${ramdisk_addr_r}
+else
+    echo "Defaulting to: 4GB (1Gbx16 1R)"
+    imxtract $fit_addr flash-4GB-1Gbx16-1R ${ramdisk_addr_r}
+fi
+
+echo "Firmware extracted successfully ($filesize bytes) to ${ramdisk_addr_r}"
+echo "Writing to mmc $dev $bootpart..."
+
+setexpr blkcnt 0x$filesize + 0x1ff
+setexpr blkcnt 0x$blkcnt / 0x200
+
+mmc dev $dev $bootpart
+
+if mmc write $ramdisk_addr_r 0 0x$blkcnt; then
+    echo "SUCCESS: System flashed for target configuration: ${dram_cfg}."
+else
+    echo "CRITICAL ERROR: eMMC flash operation failed!"
+fi

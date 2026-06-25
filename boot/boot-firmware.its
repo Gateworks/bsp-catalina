@@ -1,0 +1,81 @@
+/dts-v1/;
+
+/ {
+    description = "i.MX95 Monolithic Firmware Update Package";
+    #address-cells = <1>;
+
+    images {
+        /* Embedded U-Boot script for hardware detection and flashing */
+        update-script {
+            description = "Intelligent update manager script";
+            data = /incbin/("update-firmware.scr");
+            type = "script";
+            compression = "none";
+            hash-1 {
+                algo = "sha256";
+            };
+        };
+
+        /* 4GB Config: Single Rank, 1Gb x16 */
+        flash-4GB-1Gbx16-1R {
+            description = "i.MX95 flash.bin for 4GB (1Gb x16, 1R)";
+            data = /incbin/("flash-4GB_1Gbx16_1R.bin");
+            type = "firmware";
+            arch = "arm64";
+            os = "u-boot";
+            compression = "none";
+            load = <0x98400000>; /* Scratchpad RAM address */
+            hash-1 {
+                algo = "sha256";
+            };
+        };
+
+        /* 8GB Config: Dual Rank, 1Gb x16 */
+        flash-8GB-1Gbx16-2R {
+            description = "i.MX95 flash.bin for 8GB (1Gb x16, 2R)";
+            data = /incbin/("flash-8GB_1Gbx16_2R.bin");
+            type = "firmware";
+            arch = "arm64";
+            os = "u-boot";
+            compression = "none";
+            load = <0x98400000>;
+            hash-1 {
+                algo = "sha256";
+            };
+        };
+
+        /* 16GB Config: Dual Rank, 2Gb x8 */
+        flash-16GB-2Gbx8-2R {
+            description = "i.MX95 flash.bin for 16GB (2Gb x8, 2R)";
+            data = /incbin/("flash-16GB_2Gbx8_2R.bin");
+            type = "firmware";
+            arch = "arm64";
+            os = "u-boot";
+            compression = "none";
+            load = <0x98400000>;
+            hash-1 {
+                algo = "sha256";
+            };
+        };
+    };
+
+    configurations {
+        default = "config-4GB-1Gbx16-1R";
+
+        /* Removed all quotes around the node labels */
+        config-4GB-1Gbx16-1R {
+            description = "4GB 1Gbx16 1-Rank Configuration";
+            firmware = "flash-4GB-1Gbx16-1R";
+        };
+
+        config-8GB-1Gbx16-2R {
+            description = "8GB 1Gbx16 2-Rank Configuration";
+            firmware = "flash-8GB-1Gbx16-2R";
+        };
+
+        config-16GB-2Gbx8-2R {
+            description = "16GB 2Gbx8 2-Rank Configuration";
+            firmware = "flash-16GB-2Gbx8-2R";
+        };
+    };
+};

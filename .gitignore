@@ -1,7 +1,7 @@
 *.swp
 build/
 dl/
-flash.bin
+firmware-catalina.bin
 linux-catalina.tar.xz
 *-catalina.img.gz
 *-catalina.manifest
