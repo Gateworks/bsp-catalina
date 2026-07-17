@@ -260,7 +260,7 @@ rootfs-image-menuconfig:
 	$(MAKE) -C buildroot O=$(ROOTFS_BUILD_DIR) menuconfig
 	$(MAKE) -C buildroot O=$(ROOTFS_BUILD_DIR) savedefconfig
 
-UBUNTU_REL ?= noble
+UBUNTU_REL ?= resolute
 ROOTFS_IMAGE ?= $(BUILD_DIR)/$(UBUNTU_REL)-ubuntu.ext4
 ROOTFS_SIZE=2048M
 ROOTFS_OVERLAY_DIR:=$(PWD)/ubuntu/overlay
