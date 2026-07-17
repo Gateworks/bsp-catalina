@@ -19,7 +19,6 @@ PACKAGES=" \
 	ifupdown \
 	net-tools \
 	isc-dhcp-client \
-	ntpdate \
 	lm-sensors \
 	i2c-tools \
 	psmisc \
@@ -62,9 +61,21 @@ PACKAGES+=" \
 	bzip2 \
 	openssh-server \
 	wpasupplicant iw hostapd \
-	modemmanager libqmi-utils libmbim-utils policykit-1 \
+	modemmanager libqmi-utils libmbim-utils \
 
 "
+
+# Release-specific package selections
+case "$UBUNTU_REL" in
+	resolute)
+		PACKAGES+=" polkitd "
+		;;
+	noble)
+		PACKAGES+=" ntpdate policykit-1"
+		;;
+	*)
+		"Error: unsupported release: $UBUNTU_REL"; exit 1;;
+esac
 
 echo "Ubuntu Rootfs generation: second_stage"
 echo "UBUNTU_REL=${UBUNTU_REL}"
