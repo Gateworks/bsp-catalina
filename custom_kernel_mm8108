@@ -1,29 +1,25 @@
 #!/bin/bash -e
+set -x
 
-DIR=$PWD/build/mm610x
+# mm8108 driver for USB, morse_cli, hostapd_s1g, wpa_supplicant_s1g
+MORSE_VER=mm8108-2.0.0
+
+DIR=$PWD/build/$MORSE_VER
 OUTDIR=$DIR/out
-KERNEL_SRC=$1
 DESTDIR=$2
 
-echo "Building MorseMicro kernel driver and userspace..."
-echo "KERNEL_SRC=$KERNEL_SRC"
-echo "DEST_DIR=$DESTDIR"
-echo "ARCH=$ARCH"
-echo "CROSS_COMPILE=$CROSS_COMPILE"
-
-MORSE_VER=1.16.4
 LIBNL_VER=libnl3_11_0
 OPENSSL_VER=openssl-3.5.0
 LIBUSB_VER=v1.0.28
 COUNTRY=US
 mkdir -p $DESTDIR/usr/sbin
-mkdir -p $DESTDIR/etc/modprobe.d
 mkdir -p $DIR
 cd $DIR
 
+echo "Checking out code..."
 # get repos of what we will build
-[ -d morse_driver ] || git clone --recurse-submodules https://github.com/Gateworks/morse_driver.git -b 1.16.4-gateworks
-[ -d morse-firmware ] || git clone https://github.com/MorseMicro/morse-firmware.git -b 1.16
+[ -d morse_driver ] || git clone --recurse-submodules https://github.com/MorseMicro/morse_driver.git -b $MORSE_VER
+[ -d morse-firmware ] || git clone https://github.com/MorseMicro/morse-firmware.git -b $MORSE_VER
 [ -d libnl ] || git clone https://github.com/thom311/libnl.git -b $LIBNL_VER
 [ -d openssl ] || git clone https://github.com/openssl/openssl.git -b $OPENSSL_VER
 [ -d hostap ] || git clone https://github.com/MorseMicro/hostap.git -b $MORSE_VER
@@ -31,32 +27,32 @@ cd $DIR
 [ -d libusb ] || git clone https://github.com/libusb/libusb.git -b $LIBUSB_VER
 
 echo "Building morse_driver..."
-ARGS="KERNEL_SRC=$KERNEL_SRC \
-        CONFIG_MORSE_SDIO=y \
+ARGS="KERNEL_SRC=$1 \
+	MORSE_VERSION="${MORSE_VER}-gateworks-g$(git -C morse_driver rev-parse --verify HEAD 2>/dev/null | cut -c1-12)"
 	CONFIG_MORSE_USB=y \
         CONFIG_MORSE_USER_ACCESS=y \
         CONFIG_MORSE_VENDOR_COMMAND=y \
-        CONFIG_MORSE_SDIO_ALIGNMENT=4 \
         CONFIG_MORSE_POWERSAVE_MODE=0 \
         CONFIG_MORSE_COUNTRY=$COUNTRY \
         CONFIG_MORSE_RC=y \
         CONFIG_MORSE_MONITOR=y \
         CONFIG_MORSE_DEBUGFS=y \
-        CONFIG_WLAN_VENDOR_MORSE=m"
-make -C morse_driver $ARGS
-make -C morse_driver $ARGS INSTALL_MOD_PATH=$2 modules_install
+        CONFIG_WLAN_VENDOR_MORSE=m" \
+	KCFLAGS="-Wno-error=implicit-function-declaration"
+make -j$(nproc) -C morse_driver $ARGS clean
+make -j$(nproc) -C morse_driver $ARGS
+make -j$(nproc) -C morse_driver $ARGS INSTALL_MOD_PATH=$2 modules_install
+# module parameters
+mkdir -p $DESTDIR/etc/modprobe.d
+echo "options morse country=$COUNTRY" > $DESTDIR/etc/modprobe.d/morse.conf
 
 # firmware:
-#  - mm610x firmware
-#  - board configuration file (BCF) that provides driver with calibration constants and chip gpio config
 echo "Copying firmware..."
 mkdir -p $2/lib/firmware/morse
-# GW16159 sdmah/sdio/mm6108
-cp morse-firmware/firmware/mm6108.bin $2/lib/firmware/morse
-wget http://dev.gateworks.com/firmware/gw16159/$MORSE_VER/LICENSE -O $2/lib/firmware/morse/LICENSE
-wget "http://dev.gateworks.com/firmware/gw16159/$MORSE_VER/bcf_default.bin" -O $2/lib/firmware/morse/bcf_default.bin
-# GW16167 mm8108/usb
 cp morse-firmware/firmware/mm8108b2-rl.bin $2/lib/firmware/morse
+# GW16170 mm8108/usb
+wget https://dev.gateworks.com/firmware/gw16170/mm8108-2.0.0/bcf_mm8108_m20_us.bin -O $2/lib/firmware/morse/bcf_boardtype_0808.bin
+# GW16167 mm8108/usb
 cp -P morse-firmware/bcf/morsemicro/* $2/lib/firmware/morse
 
 [ -d $OUTDIR/include/libnl3 ] || {
@@ -134,7 +130,12 @@ cp -P morse-firmware/bcf/morsemicro/* $2/lib/firmware/morse
 	done
 	make -C hostap/wpa_supplicant/ clean
 	PKG_CONFIG_PATH="$OUTDIR/lib/pkgconfig" \
-	CFLAGS="-D_GNU_SOURCE -I $OUTDIR/include/libnl3 -I $OUTDIR/include -Wno-deprecated-declarations" \
+	CFLAGS="-D_GNU_SOURCE \
+		-I $PWD/morse_cli \
+		-I $OUTDIR/include/libnl3 \
+		-I $OUTDIR/include \
+		-Wno-deprecated-declarations \
+		-Wno-error=implicit-function-declaration" \
 	LDFLAGS="-L $OUTDIR/lib/ --static" \
 	DESTDIR="$OUTDIR/sbin" \
 	BINDIR=/usr/sbin \
@@ -188,7 +189,12 @@ cp hostap/wpa_supplicant/{wpa_supplicant_s1g,wpa_cli_s1g,wpa_passphrase_s1g} $DE
 	done
 	make -C hostap/hostapd/ clean
 	PKG_CONFIG_PATH="$OUTDIR/lib/pkgconfig" \
-	CFLAGS="-D_GNU_SOURCE -I $OUTDIR/include/libnl3 -I $OUTDIR/include -Wno-deprecated-declarations" \
+	CFLAGS="-D_GNU_SOURCE \
+		-I $PWD/morse_cli \
+		-I $OUTDIR/include/libnl3 \
+		-I $OUTDIR/include \
+		-Wno-deprecated-declarations \
+		-Wno-error=implicit-function-declaration" \
 	LDFLAGS="-L $OUTDIR/lib/ --static" \
 	DESTDIR="$OUTDIR/sbin" \
 	BINDIR=/usr/sbin \
@@ -212,6 +218,3 @@ cp hostap/hostapd/{hostapd_s1g,hostapd_cli_s1g} $DESTDIR/usr/sbin/
 		-j$(nproc) -C morse_cli
 }
 cp morse_cli/morse_cli $DESTDIR/usr/sbin/
-
-# module parameters
-echo "options morse country=$COUNTRY enable_ext_xtal_init=1" > $DESTDIR/etc/modprobe.d/morse.conf
