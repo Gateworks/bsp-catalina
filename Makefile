@@ -85,14 +85,17 @@ arm64-toolchain-menuconfig:
 #
 
 # container
-ELE_FIRMWARE=firmware-ele-imx-2.0.2-89161a8
+ELE_FIRMWARE=firmware-ele-imx-2.0.6-c0b284c
 $(DL_DIR)/$(ELE_FIRMWARE).bin:
-	wget https://www.nxp.com/lgfiles/NMG/MAD/YOCTO/$(ELE_FIRMWARE).bin -O $(DL_DIR)/$(ELE_FIRMWARE).bin
-uboot/mx95b0-ahab-container.img: $(DL_DIR)/$(ELE_FIRMWARE).bin
-	rm -rf $(BUILD_DIR)/$(ELE_FIRMWARE)*
-	cp $(DL_DIR)/$(ELE_FIRMWARE).bin $(BUILD_DIR)/
+	wget https://www.nxp.com/lgfiles/NMG/MAD/YOCTO/$(ELE_FIRMWARE).bin -O $@
+ELE_FIRMWARE_STAMP=$(BUILD_DIR)/.ele_firmware-$(ELE_FIRMWARE)
+$(ELE_FIRMWARE_STAMP): $(DL_DIR)/$(ELE_FIRMWARE).bin
+	rm -rf $(BUILD_DIR)/firmware-ele-imx-* $(BUILD_DIR)/.ele_firmware-*
+	cp $< $(BUILD_DIR)/
 	(cd $(BUILD_DIR); sh $(ELE_FIRMWARE).bin --auto-accept)
-	cp $(BUILD_DIR)/$(ELE_FIRMWARE)/mx95b0-ahab-container.img uboot
+	touch $@
+uboot/mx95b0-ahab-container.img: $(ELE_FIRMWARE_STAMP)
+	cp $(BUILD_DIR)/$(ELE_FIRMWARE)/mx95b0-ahab-container.img $@
 
 # ddr firmware (linked into U-Boot flash.bin but used elsewhere in boot)
 DDR_FIRMWARE=firmware-imx-8.28-994fa14
@@ -408,7 +411,7 @@ clean-boot:
 	rm -rf imx-sm/build $(BUILD_DIR)/imx-sm uboot/m33_image.bin
 	rm -rf imx-atf/build $(BUILD_DIR)/imx-atf uboot/bl31.bin
 	ARCH=arm64 $(MAKE) -C uboot clean
-	rm -rf uboot/*.img uboot/*.bin uboot/.ddr_firmware_ready
+	rm -rf uboot/*.img uboot/*.bin uboot/.ddr_firmware_ready uboot/mx95b0-ahab-container.img
 	rm -rf $(BUILD_DIR)/flash-*
 	rm -f flash-*.bin firmware-catalina.bin
 
