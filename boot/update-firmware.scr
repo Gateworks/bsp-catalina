@@ -13,19 +13,19 @@ echo "Catalina Boot Firmware Update"
 
 if test -z "${fit_addr}"; then
     echo "ERROR: fit_addr environment variable not set. Aborting."
-    exit
+    exit 1
 fi
 
 if test -z "${ramdisk_addr_r}"; then
     echo "ERROR: ramdisk_addr_r environment variable not set. Aborting."
-    exit
+    exit 1
 fi
 
 if iminfo ${fit_addr}; then
     echo "FIT image header verified"
 else
     echo "Invalid FIT image header at ${fit_addr}"
-    exit
+    exit 1
 fi
 
 # Route hardware to the corresponding image node inside the FIT image
