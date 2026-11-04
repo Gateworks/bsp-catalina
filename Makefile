@@ -48,7 +48,7 @@ GREEN	:= $(shell printf "\033[0;32m")
 YELLOW	:= $(shell printf "\033[0;33m")
 RESET	:= $(shell printf "\033[0m")
 
-REQUIRED_BINS = truncate xz tar wget gzip dd du sfdisk stat cpio rsync file bc bison flex python3 swig depmod
+REQUIRED_BINS = truncate xz tar wget gzip dd du sfdisk stat cpio rsync file bc bison flex python3 swig depmod lzop
 K := $(foreach bin,$(REQUIRED_BINS),\
 	$(if $(shell command -v $(bin) 2> /dev/null),,$(error "$(RED)No $(bin) in PATH$(RESET)")))
 
