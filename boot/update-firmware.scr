@@ -8,8 +8,14 @@
 #  fit_addr - address where FIT image is loaded to
 #  dram_cfg - configuration name for DRAM (auto-set at boot
 #             based on board EEPROM)
+#  dev      - mmc device number
 echo ""
-echo "Catalina Boot Firmware Update"
+echo "Catalina Boot Firmware Update v1.1"
+
+if test -z "${dev}"; then
+    echo "ERROR: dev environment variable not set. Aborting."
+    exit 1
+fi
 
 if test -z "${fit_addr}"; then
     echo "ERROR: fit_addr environment variable not set. Aborting."
@@ -49,7 +55,7 @@ echo "Writing to mmc $dev $bootpart..."
 setexpr blkcnt 0x$filesize + 0x1ff
 setexpr blkcnt 0x$blkcnt / 0x200
 
-mmc dev $dev $bootpart
+mmc dev $dev $bootpart || exit 1
 
 if mmc write $ramdisk_addr_r 0 0x$blkcnt; then
     echo "SUCCESS: System flashed for target configuration: ${dram_cfg}."
