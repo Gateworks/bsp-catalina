@@ -20,6 +20,23 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 
+# The U-Boot/Linux source lists below name tracked .c files that sit beside a
+# .y/.l of the same stem (eg. linux/tools/perf/util/expr.{c,y}), and make's
+# built-in rules would happily regenerate - ie. overwrite - them. Cancel just
+# those rules (an empty pattern rule cancels a built-in one); 'MAKEFLAGS += -r'
+# would do it too, but MAKEFLAGS is passed down and would strip the built-in
+# rules from the imx-oei/imx-sm/imx-atf/buildroot sub-makes as well.
+%.c: %.y
+%.c: %.l
+%.c: %.w
+%.c: %.w %.ch
+# ...and the RCS/SCCS rules, which match any target at all.
+%: %,v
+%: RCS/%,v
+%: RCS/%
+%: s.%
+%: SCCS/s.%
+
 BUILD_DIR	:= $(PWD)/build
 DL_DIR		:= $(PWD)/dl
 ARM64_TOOLCHAIN_DIR := $(BUILD_DIR)/aarch64-buildroot-linux-gnu_sdk-buildroot
@@ -109,12 +126,33 @@ $(DDR_FIRMWARE_STAMP): $(DL_DIR)/$(DDR_FIRMWARE).bin
 	cp $(BUILD_DIR)/$(DDR_FIRMWARE)/firmware/ddr/synopsys/lpddr5*v202409.bin uboot
 	touch $@
 
+# Source lists for the M33/ATF components: without these the binaries below
+# only depend on the toolchain and are never rebuilt after a source edit.
+OEI_SRC := $(shell find imx-oei -name '*.c' -o -name '*.h' -o -name '*.S')
+SM_SRC  := $(shell find imx-sm -name '*.c' -o -name '*.h' -o -name '*.S')
+ATF_SRC := $(shell find imx-atf -name '*.c' -o -name '*.h' -o -name '*.S')
+
+# U-Boot and Linux build in-tree, so they scatter generated sources among the
+# real ones (include/generated/, but also lib/oid_registry_data.c,
+# scripts/dtc/dtc-lexer.lex.c, spl/include/generated/asm-offsets.h,
+# security/selinux/flask.h, ...). Listing those as prerequisites of the image
+# that generates them makes the target never settle, and the locations are too
+# scattered to prune by directory - so ask git for the tracked files instead.
+# Falling back to find keeps a .git-less tree (eg. a source tarball) building:
+# it over-lists rather than silently under-lists, since a missed rebuild means
+# flashing a stale image.
+SRC_PATTERN := '\.(c|h|S|dts|dtsi)$$|(^|/)(Makefile|Kconfig)$$'
+tree_src = $(shell cd $(1) 2>/dev/null && { git ls-files 2>/dev/null || find . -type f; } \
+	| grep -E $(SRC_PATTERN) | sed -e 's|^\./||' -e 's|^|$(1)/|')
+UBOOT_SRC := $(call tree_src,uboot)
+LINUX_SRC := $(call tree_src,linux)
+
 # DDR OEI (first point of execution on M33 after BOOT_ROM; configures DRAM)
 # list of configs
 DDR_CONFIG_LIST ?= 4GB_1Gbx16_1R 8GB_1Gbx16_2R 16GB_2Gbx8_2R
 # Template
 define GENERATE_DDR_RULE
-uboot/oei-m33-ddr-$(1).bin: $$(ARM32_GCC)
+uboot/oei-m33-ddr-$(1).bin: $$(ARM32_GCC) $$(OEI_SRC)
 	@echo -e "$$(GREEN)Building ddr-oei for $(1)...$$(RESET)"
 	rm -rf $$(BUILD_DIR)/imx-oei/ddr-$(1)
 	TOOLS=$$(BUILD_DIR) $$(MAKE) -C imx-oei BUILD=$$(BUILD_DIR)/imx-oei/ddr-$(1) board=mx95catalina oei=ddr DEBUG=1 r=B0 DDR_CONFIG=lpddr5_timing_$(1) all
@@ -124,7 +162,7 @@ endef
 $(foreach config,$(DDR_CONFIG_LIST),$(eval $(call GENERATE_DDR_RULE,$(config))))
 
 # TCM OEI (second point of execution on M33; configures tightly coupled mem)
-uboot/oei-m33-tcm.bin: $(ARM32_GCC)
+uboot/oei-m33-tcm.bin: $(ARM32_GCC) $(OEI_SRC)
 	@echo -e "$(GREEN)Building tcm-oei...$(RESET)"
 	rm -rf $(BUILD_DIR)/imx-oei/tcm
 	TOOLS=$(BUILD_DIR) $(MAKE) -C imx-oei BUILD=$(BUILD_DIR)/imx-oei/tcm board=mx95catalina oei=tcm DEBUG=1 r=B0 all
@@ -134,7 +172,7 @@ uboot/oei-m33-tcm.bin: $(ARM32_GCC)
 imx-sm/configs/mx95catalina/config_trdc.h: imx-sm/configs/mx95catalina.cfg
 	@echo -e "$(GREEN)configuring imx-sm...$(RESET)"
 	TOOLS=$(BUILD_DIR) $(MAKE) -C imx-sm config=mx95catalina cfg
-uboot/m33_image.bin: $(ARM32_GCC) imx-sm/configs/mx95catalina/config_trdc.h
+uboot/m33_image.bin: $(ARM32_GCC) imx-sm/configs/mx95catalina/config_trdc.h $(SM_SRC)
 	@echo -e "$(GREEN)Building imx-sm...$(RESET)"
 	rm -rf $(BUILD_DIR)/imx-sm
 	# imx-sm BUILD must be a relative path not absolute
@@ -146,7 +184,7 @@ uboot/m33_image.bin: $(ARM32_GCC) imx-sm/configs/mx95catalina/config_trdc.h
 	cp $(BUILD_DIR)/imx-sm/mx95catalina/m33_image.bin uboot
 
 # ATF (A55; executed after SPL)
-uboot/bl31.bin: $(ARM64_TOOLCHAIN_STAMP)
+uboot/bl31.bin: $(ARM64_TOOLCHAIN_STAMP) $(ATF_SRC)
 	@echo -e "$(GREEN)Building imx-atf...$(RESET)"
 	rm -rf $(BUILD_DIR)/imx-atf
 	CROSS_COMPILE=$(ARM64_TOOLCHAIN) $(MAKE) -C imx-atf BUILD_BASE=$(BUILD_DIR)/imx-atf PLAT=imx95 bl31
@@ -156,7 +194,7 @@ uboot/bl31.bin: $(ARM64_TOOLCHAIN_STAMP)
 UBOOT_DEFCONFIG ?= imx95_catalina_defconfig
 # Template for U-Boot image per DDR configuration
 define GENERATE_UBOOT_RULE
-$(BUILD_DIR)/flash-$(1).bin: $$(ARM64_TOOLCHAIN_STAMP) uboot/mx95b0-ahab-container.img $$(DDR_FIRMWARE_STAMP) uboot/oei-m33-ddr-$(1).bin uboot/oei-m33-tcm.bin uboot/m33_image.bin uboot/bl31.bin
+$(BUILD_DIR)/flash-$(1).bin: $$(ARM64_TOOLCHAIN_STAMP) uboot/mx95b0-ahab-container.img $$(DDR_FIRMWARE_STAMP) uboot/oei-m33-ddr-$(1).bin uboot/oei-m33-tcm.bin uboot/m33_image.bin uboot/bl31.bin uboot/board/gateworks/catalina/catalina.env uboot/configs/$$(UBOOT_DEFCONFIG) $$(UBOOT_SRC)
 	@echo -e "$$(GREEN)Preparing and building uboot for $(1)...$$(RESET)"
 	@# Copy the specific DDR config binary to the generic name expected by U-Boot
 	cp uboot/oei-m33-ddr-$(1).bin uboot/oei-m33-ddr.bin
@@ -184,7 +222,7 @@ firmware-catalina.bin: $(foreach config,$(DDR_CONFIG_LIST),$(BUILD_DIR)/flash-$(
 # Linux
 #
 LINUX_DEFCONFIG ?= $(PWD)/configs/imx95_catalina_linux-6.18_defconfig
-linux/arch/arm64/boot/Image: $(ARM64_TOOLCHAIN_STAMP) $(LINUX_DEFCONFIG)
+linux/arch/arm64/boot/Image: $(ARM64_TOOLCHAIN_STAMP) $(LINUX_DEFCONFIG) $(LINUX_SRC)
 	@echo -e "$(GREEN)Building Linux kernel...$(RESET)"
 	$(MAKE) ARCH=arm64 CROSS_COMPILE=$(ARM64_TOOLCHAIN) -C linux KCONFIG_ALLCONFIG=$(LINUX_DEFCONFIG) alldefconfig
 	$(MAKE) ARCH=arm64 CROSS_COMPILE=$(ARM64_TOOLCHAIN) -C linux Image dtbs modules
