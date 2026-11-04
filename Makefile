@@ -228,7 +228,7 @@ linux-catalina.tar.xz: $(ARM64_TOOLCHAIN_STAMP) linux/arch/arm64/boot/Image ubun
 	@echo -e "$(GREEN)Executing kernel customization scripts...$(RESET)"
 	# execute any user kernel customization scripts (passing them kernel biuld dir and install dir) before tarball
 	@for file in ./custom_kernel*; do \
-	  if [ -x $${file} ]; then \
+	  if [ -f $${file} ] && [ -x $${file} ]; then \
 	    echo "Executing: $${file} \"$(PWD)/linux\" \"$(BUILD_DIR)/linux\""; \
 	    ARCH=arm64 CROSS_COMPILE=$(ARM64_TOOLCHAIN) $${file} "$(PWD)/linux" "$(BUILD_DIR)/linux" || { echo "$${file} failed"; exit 1; } \
 	  fi; \
@@ -374,7 +374,7 @@ ubuntu-image: $(ARM64_TOOLCHAIN_STAMP) linux-catalina.tar.xz $(ROOTFS_IMAGE)
 	# execute any user rootfs customization scripts (passing them the fs image) before copying to image
 	# note you can use e2cp, e2mkdir, etc from the e2tools directly on the image without mounting
 	@for file in ./custom_rootfs*; do \
-	  if [ -x $${file} ]; then \
+	  if [ -f $${file} ] && [ -x $${file} ]; then \
 	    echo "Executing: $${file} \"$(UBUNTU_FS)\""; \
 	    ARCH=arm64 CROSS_COMPILE=$(ARM64_TOOLCHAIN) $${file} "$(UBUNTU_FS)" || { echo "$${file} failed"; exit 1; } \
 	  fi; \
@@ -393,7 +393,7 @@ ubuntu-image: $(ARM64_TOOLCHAIN_STAMP) linux-catalina.tar.xz $(ROOTFS_IMAGE)
 	@echo -e "$(GREEN)Executing image customization scripts...$(RESET)"
 	# execute any user image customization scripts (passing disk image) before compressing
 	@for file in ./custom_image*; do \
-	  if [ -x $${file} ]; then \
+	  if [ -f $${file} ] && [ -x $${file} ]; then \
 	    echo "Executing: $${file} \"$(PWD)/$(UBUNTU_IMG)\""; \
 	    ARCH=arm64 CROSS_COMPILE=$(ARM64_TOOLCHAIN) $${file} "$(PWD)/$(UBUNTU_IMG)" || { echo "$${file}} failed"; exit 1; } \
 	  fi; \
