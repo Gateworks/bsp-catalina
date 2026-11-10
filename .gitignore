@@ -2,6 +2,7 @@
 build/
 dl/
 firmware-catalina.bin
+firmware-catalina-*-jtag.bin
 linux-catalina.tar.xz
 *-catalina.img.gz
 *-catalina.manifest

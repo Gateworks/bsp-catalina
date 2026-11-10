@@ -4,6 +4,7 @@
 #   arm32-toolchain
 #   arm64-toolchain
 #   boot-firmware: boot firmware
+#   jtag-image: JTAG binary image for for boot firmware
 #   kernel-image: linux tarball
 #   ubuntu-image: Ubuntu compressed disk image
 #   arm64-toolchain-menuconfig: configure options for ARM64 toolchain
@@ -55,7 +56,7 @@ K := $(foreach bin,$(REQUIRED_BINS),\
 .PHONY: all \
 	arm32-toolchain arm64-toolchain \
 	arm64-toolchain-menuconfig uboot-menuconfig linux-menuconfig rootfs-image-menuconfig \
-	boot-firmware kernel-image ubuntu-image \
+	boot-firmware jtag-image kernel-image ubuntu-image \
 	clean clean-toolchain clean-kernel clean-boot clean-rootfs \
 	distclean
 
@@ -218,6 +219,17 @@ boot-firmware: firmware-catalina.bin
 firmware-catalina.bin: $(foreach config,$(DDR_CONFIG_LIST),$(BUILD_DIR)/flash-$(config).bin) boot/boot-firmware.its boot/update-firmware.scr
 	cp boot/boot-firmware.its boot/update-firmware.scr $(BUILD_DIR)
 	mkimage -D "-I dts -O dtb -i $(BUILD_DIR)" -f "boot-firmware.its" firmware-catalina.bin
+
+# JTAG images
+EMMC_BOOT_PARTITION ?= boot0
+$(BUILD_DIR)/mkimage_jtag:
+	wget https://dev.gateworks.com/jtag/mkimage_jtag -O $(BUILD_DIR)/mkimage_jtag
+	chmod +x $(BUILD_DIR)/mkimage_jtag
+jtag-image: $(BUILD_DIR)/mkimage_jtag firmware-catalina-$(EMMC_BOOT_PARTITION)-jtag.bin firmware-catalina.bin
+firmware-catalina-$(EMMC_BOOT_PARTITION)-jtag.bin: firmware-catalina.bin
+	$(BUILD_DIR)/mkimage_jtag --soc imx95 --emmc  -e --partconf=$(EMMC_BOOT_PARTITION) \
+	firmware-catalina.bin@$(EMMC_BOOT_PARTITION):erase_all:0 \
+	> firmware-catalina-$(EMMC_BOOT_PARTITION)-jtag.bin
 
 # Linux
 #
@@ -451,7 +463,7 @@ clean-boot:
 	ARCH=arm64 $(MAKE) -C uboot clean
 	rm -rf uboot/*.img uboot/*.bin uboot/.ddr_firmware_ready uboot/mx95b0-ahab-container.img
 	rm -rf $(BUILD_DIR)/flash-*
-	rm -f flash-*.bin firmware-catalina.bin
+	rm -f flash-*.bin firmware-catalina.bin firmware-catalina-$(EMMC_BOOT_PARTITION)-jtag.bin
 
 clean-kernel:
 	ARCH=arm64 $(MAKE) -C linux clean
